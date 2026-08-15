@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spectra-sec"
+version = "0.1.0"
+description = "Security Pipeline for Enumeration, Classification, Triage, Reporting and Analysis"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.1",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.7"]
+
+[project.scripts]
+spectra = "spectra.cli.main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["spectra*"]
+
+[tool.setuptools.package-data]
+"spectra.server" = ["static/**/*"]
+

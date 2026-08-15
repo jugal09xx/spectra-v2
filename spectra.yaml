@@ -1,0 +1,5 @@
+semgrep_config: p/default
+severity_gate: ""
+deps_only: false
+docker: false
+
