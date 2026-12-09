@@ -27,17 +27,21 @@ def _rule_sev(rule: dict[str, Any]) -> str:
     return "info"
 
 
-def _where(result: dict[str, Any]) -> str:
+def _location(result: dict[str, Any]) -> tuple[str, int]:
     locations = result.get("locations")
     if not isinstance(locations, list) or not locations:
-        return ""
+        return "", 0
     physical = locations[0].get("physicalLocation") if isinstance(locations[0], dict) else {}
     if not isinstance(physical, dict):
-        return ""
+        return "", 0
     artifact = physical.get("artifactLocation") if isinstance(physical.get("artifactLocation"), dict) else {}
     region = physical.get("region") if isinstance(physical.get("region"), dict) else {}
-    path = str(artifact.get("uri") or "")
     line = region.get("startLine")
+    return str(artifact.get("uri") or ""), line if isinstance(line, int) and line > 0 else 0
+
+
+def _where(result: dict[str, Any]) -> str:
+    path, line = _location(result)
     return f"{path}:{line}" if path and line else path
 
 
@@ -63,6 +67,7 @@ def _parse_sarif(d: dict[str, Any] | None, source: str) -> list[dict[str, Any]]:
             sev = sarif_sev(result)
             if sev == "info" and rule_id in rules:
                 sev = _rule_sev(rules[rule_id])
+            file, line = _location(result)
             findings.append(
                 {
                     "source": source,
@@ -80,6 +85,8 @@ def _parse_sarif(d: dict[str, Any] | None, source: str) -> list[dict[str, Any]]:
                     "dep_chain": "",
                     "epss": "",
                     "risk_score": 0.0,
+                    "file": file,
+                    "line": line,
                 }
             )
     return findings

@@ -21,6 +21,8 @@ class Finding:
     dep_chain: str = ""
     epss: str = ""
     risk_score: float = 0.0
+    file: str = ""
+    line: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)

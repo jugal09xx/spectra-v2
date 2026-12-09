@@ -69,6 +69,20 @@ def _risk_score(vuln: dict[str, Any], match: dict[str, Any]) -> float:
     return 0.0
 
 
+def _location(artifact: dict[str, Any]) -> str:
+    locations = artifact.get("locations")
+    if not isinstance(locations, list):
+        return ""
+    for loc in locations:
+        if isinstance(loc, dict):
+            path = loc.get("path") or loc.get("realPath") or loc.get("accessPath")
+        else:
+            path = loc
+        if path:
+            return str(path)
+    return ""
+
+
 def parse_grype(d: dict[str, Any] | None) -> list[dict[str, Any]]:
     if not isinstance(d, dict) or not isinstance(d.get("matches"), list):
         return []
@@ -105,6 +119,8 @@ def parse_grype(d: dict[str, Any] | None) -> list[dict[str, Any]]:
                 "dep_chain": "",
                 "epss": _epss(vuln),
                 "risk_score": _risk_score(vuln, match),
+                "file": _location(artifact),
+                "line": 0,
             }
         )
     return findings

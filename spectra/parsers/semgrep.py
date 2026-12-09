@@ -61,6 +61,8 @@ def parse_semgrep(d: dict[str, Any] | None) -> list[dict[str, Any]]:
                 "dep_chain": " - ".join(dep_parts),
                 "epss": "",
                 "risk_score": 0.0,
+                "file": path,
+                "line": line if isinstance(line, int) else 0,
             }
         )
     return findings

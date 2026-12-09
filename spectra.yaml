@@ -3,3 +3,22 @@ severity_gate: ""
 deps_only: false
 docker: false
 
+# Project selection: directory names or globs under --base (case-insensitive).
+# `-p/--project` and `-x/--exclude-project` on the command line replace these lists.
+projects: []          # e.g. [api, "web-*"]; empty = all discovered projects
+exclude_projects: []  # e.g. ["*-archive", sandbox]
+
+grype:
+  update_db: true     # run `grype db update` once before every scan (or pass --skip-db-update)
+
+# Semgrep resource limits. "auto" sizes them from CPU count and available RAM so the
+# scan can't push a small VM into swap. Increase them on a big machine for faster scans.
+semgrep:
+  jobs: auto              # parallel workers (each is a separate process with its own memory)
+  max_memory_mb: auto     # per-worker cap in MiB; 0 = unlimited (semgrep's own default)
+  timeout: 5              # seconds per rule per file before giving up on that pair
+  timeout_threshold: 3    # skip a file after this many rule timeouts
+  max_target_bytes: 1000000  # skip files larger than this (generated/bundled code)
+  run_timeout: 3600       # kill the whole semgrep run for a project after N seconds; 0 = never
+  nice: 10                # lower CPU priority on Linux/macOS so the desktop stays responsive; 0 = off
+  exclude: []             # extra --exclude patterns, e.g. ["tests", "*.generated.cs"]

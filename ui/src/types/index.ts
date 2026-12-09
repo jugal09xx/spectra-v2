@@ -27,6 +27,8 @@ export interface Finding {
   dep_chain: string
   epss: string
   risk_score: number
+  file: string
+  line: number
   triage?: TriageEntry
 }
 
@@ -36,6 +38,7 @@ export interface FlatFinding extends Finding {
 
 export interface Project {
   name: string
+  source_path: string
   risk_score: number
   scan_method: 'image' | 'source'
   repo_type: string
@@ -67,6 +70,12 @@ export interface Summary {
   project_count: number
   n_image: number
   n_source: number
+}
+
+export interface OpenResult {
+  opened: string
+  line: number
+  project_root: string
 }
 
 export interface FilterState {

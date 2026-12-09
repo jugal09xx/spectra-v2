@@ -3,6 +3,13 @@ from __future__ import annotations
 from typing import Any
 
 
+def _int(value: Any) -> int:
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
+
+
 def parse_gitleaks(d: Any) -> list[dict[str, Any]]:
     if not isinstance(d, list):
         return []
@@ -30,6 +37,8 @@ def parse_gitleaks(d: Any) -> list[dict[str, Any]]:
                 "dep_chain": "",
                 "epss": "",
                 "risk_score": 0.0,
+                "file": path,
+                "line": _int(line),
             }
         )
     return findings

@@ -1,4 +1,4 @@
-import type { FlatFinding, Project, ProjectSummary, Summary, TriageEntry } from '../types'
+import type { FlatFinding, OpenResult, Project, ProjectSummary, Summary, TriageEntry } from '../types'
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
@@ -12,7 +12,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     const text = await res.text()
-    throw new Error(text || `${res.status} ${res.statusText}`)
+    let message = text
+    try {
+      const detail = (JSON.parse(text) as { detail?: unknown }).detail
+      if (typeof detail === 'string') message = detail
+    } catch {
+      // not JSON; keep the raw text
+    }
+    throw new Error(message || `${res.status} ${res.statusText}`)
   }
   return res.json() as Promise<T>
 }
@@ -37,6 +44,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ marks }),
     }),
+  openInEditor: (uid: string) => request<OpenResult>(`/api/open/${encodeURIComponent(uid)}`, { method: 'POST' }),
   reload: () => request<{ project_count: number }>('/api/reload', { method: 'POST' }),
 }
 

@@ -1,12 +1,53 @@
-import { Check, ExternalLink, RotateCcw, X } from 'lucide-react'
+import { Check, ExternalLink, FileCode, Loader2, RotateCcw, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
+import { api } from '../api/client'
 import { useTriageStore } from '../stores/triageStore'
 import type { Finding } from '../types'
 import { SEV_BG, SEV_COLORS } from '../utils/severity'
 
 function Chip({ children }: { children: ReactNode }) {
   return <span className="rounded border border-border bg-panel px-2 py-0.5 text-xs text-muted">{children}</span>
+}
+
+function OpenInEditorButton({ finding }: { finding: Finding }) {
+  const [state, setState] = useState<'idle' | 'opening' | 'error'>('idle')
+  const [error, setError] = useState('')
+  // OS-layer findings without a file fall back to the project's Dockerfile on the server.
+  const available = Boolean(finding.file) || finding.layer === 'os'
+  const location = finding.file ? `${finding.file}${finding.line ? `:${finding.line}` : ''}` : ''
+
+  const open = async () => {
+    setState('opening')
+    setError('')
+    try {
+      await api.openInEditor(finding.uid)
+      setState('idle')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not open VS Code')
+      setState('error')
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void open()}
+        disabled={!available || state === 'opening'}
+        title={available ? `Open ${location || 'Dockerfile'} in VS Code` : 'No source file recorded for this finding'}
+        className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border bg-panel px-2 text-xs text-ink transition hover:border-mirai-pink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-border"
+      >
+        {state === 'opening' ? (
+          <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+        ) : (
+          <FileCode className="h-3 w-3" aria-hidden />
+        )}
+        VS Code
+      </button>
+      {state === 'error' ? <div className="mt-1 w-full text-xs text-sev-critical">{error}</div> : null}
+    </>
+  )
 }
 
 export function FindingCard({ finding }: { finding: Finding }) {
@@ -48,7 +89,10 @@ export function FindingCard({ finding }: { finding: Finding }) {
             <Chip>{finding.layer}</Chip>
             <Chip>{finding.ecosystem || 'unknown'}</Chip>
           </div>
-          <div className="mt-2 break-words font-mono text-xs text-muted">{finding.where || 'unknown location'}</div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="min-w-0 break-words font-mono text-xs text-muted">{finding.where || 'unknown location'}</span>
+            <OpenInEditorButton finding={finding} />
+          </div>
           {finding.detail ? (
             <div className="mt-3">
               <p className={`text-sm leading-6 text-ink ${open ? '' : 'max-h-12 overflow-hidden'}`}>{finding.detail}</p>

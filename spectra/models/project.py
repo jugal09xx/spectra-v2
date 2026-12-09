@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 @dataclass(slots=True)
 class Project:
     name: str
+    source_path: str = ""
     risk_score: int = 0
     components: int = 0
     os_packages: int = 0

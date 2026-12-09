@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from spectra.server.api import create_api_router
 
 
-def create_app(reports_dir: str) -> FastAPI:
+def create_app(reports_dir: str, editor: str | None = None) -> FastAPI:
     app = FastAPI(title="SPECTRA", docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.add_middleware(
         CORSMiddleware,
@@ -20,7 +20,7 @@ def create_app(reports_dir: str) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.include_router(create_api_router(reports_dir))
+    app.include_router(create_api_router(reports_dir, editor=editor))
 
     static_dir = Path(__file__).parent / "static"
     index = static_dir / "index.html"

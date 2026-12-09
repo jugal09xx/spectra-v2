@@ -1,13 +1,32 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from spectra.server.editor import EditorError, find_editor, launch, target_for
 from spectra.server.loader import load_all
 from spectra.server.triage_store import TriageStore
+
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+def _is_loopback(host: str | None) -> bool:
+    return bool(host) and (host in LOOPBACK_HOSTS or host.startswith("127."))
+
+
+def _require_local(request: Request) -> None:
+    """Only the person sitting at this machine may launch programs on it."""
+    client = request.client.host if request.client else None
+    if not _is_loopback(client):
+        raise HTTPException(status_code=403, detail="Opening files is only allowed from this machine.")
+    origin = request.headers.get("origin")
+    if origin and not _is_loopback(urlparse(origin).hostname):
+        raise HTTPException(status_code=403, detail="Cross-origin request refused.")
 
 
 class TriagePatch(BaseModel):
@@ -19,14 +38,20 @@ class TriageImport(BaseModel):
     marks: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
-def create_api_router(reports_dir: str) -> APIRouter:
+def create_api_router(reports_dir: str, editor: str | None = None) -> APIRouter:
     router = APIRouter(prefix="/api")
     store = TriageStore(reports_dir)
-    cache: dict[str, Any] = {"data": None}
+    cache: dict[str, Any] = {"data": None, "index": {}}
 
     def get_data(refresh: bool = False) -> dict[str, Any]:
         if refresh or cache["data"] is None:
             cache["data"] = load_all(reports_dir)
+            cache["index"] = {
+                finding["uid"]: (project, finding)
+                for project in cache["data"]["projects"]
+                for bucket in ("vulns", "sast", "secrets")
+                for finding in project["findings"].get(bucket, [])
+            }
         return cache["data"]
 
     def with_triage(finding: dict[str, Any]) -> dict[str, Any]:
@@ -133,6 +158,37 @@ def create_api_router(reports_dir: str) -> APIRouter:
     @router.post("/triage/import")
     def import_triage(body: TriageImport) -> dict[str, int]:
         return {"imported": store.import_all(body.marks)}
+
+    @router.post("/open/{uid}")
+    def open_in_editor(uid: str, request: Request) -> dict[str, Any]:
+        _require_local(request)
+        get_data()
+        hit = cache["index"].get(uid)
+        if hit is None:
+            raise HTTPException(status_code=404, detail="Finding not found. Reload the dashboard.")
+        project, finding = hit
+        source = project.get("source_path") or ""
+        root = Path(source) if source else None
+        if root is None or not root.is_dir():
+            looked = f" (looked in {source})" if source else ""
+            raise HTTPException(
+                status_code=404,
+                detail=f"Source folder for project '{project['name']}' was not found{looked}. "
+                "Rescan it so SPECTRA records its location.",
+            )
+        editor_path = find_editor(editor)
+        if not editor_path:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Editor CLI '{editor or 'code'}' not found on PATH. In VS Code run "
+                "'Shell Command: Install code command in PATH', or start serve with --editor.",
+            )
+        try:
+            target, line = target_for(finding, root)
+            launch(editor_path, root.resolve(), target, line)
+        except EditorError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+        return {"opened": str(target), "line": line, "project_root": str(root.resolve())}
 
     @router.post("/reload")
     def reload_data() -> dict[str, int]:

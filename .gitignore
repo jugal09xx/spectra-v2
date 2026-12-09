@@ -14,6 +14,7 @@ spectra/server/static/
 ui/node_modules/
 ui/dist/
 ui/.vite/
+ui/*.tsbuildinfo
 
 .DS_Store
 Thumbs.db

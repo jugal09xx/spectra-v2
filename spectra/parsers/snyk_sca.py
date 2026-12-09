@@ -5,22 +5,28 @@ from typing import Any
 from spectra.utils import cve_link, eco_norm, layer_of, norm_sev
 
 
-def _iter_vulnerabilities(d: Any) -> list[tuple[dict[str, Any], str]]:
-    items: list[tuple[dict[str, Any], str]] = []
+def _target_file(entry: dict[str, Any]) -> str:
+    return str(entry.get("displayTargetFile") or entry.get("targetFile") or "")
+
+
+def _iter_vulnerabilities(d: Any) -> list[tuple[dict[str, Any], str, str]]:
+    items: list[tuple[dict[str, Any], str, str]] = []
     if isinstance(d, list):
         for entry in d:
             if isinstance(entry, dict) and isinstance(entry.get("vulnerabilities"), list):
                 manager = str(entry.get("packageManager") or "")
-                items.extend((v, manager) for v in entry["vulnerabilities"] if isinstance(v, dict))
+                target = _target_file(entry)
+                items.extend((v, manager, target) for v in entry["vulnerabilities"] if isinstance(v, dict))
             elif isinstance(entry, dict):
-                items.append((entry, str(entry.get("packageManager") or "")))
+                items.append((entry, str(entry.get("packageManager") or ""), _target_file(entry)))
     elif isinstance(d, dict):
         manager = str(d.get("packageManager") or "")
+        target = _target_file(d)
         vulns = d.get("vulnerabilities")
         if isinstance(vulns, list):
-            items.extend((v, manager) for v in vulns if isinstance(v, dict))
+            items.extend((v, manager, target) for v in vulns if isinstance(v, dict))
         else:
-            items.append((d, manager))
+            items.append((d, manager, target))
     return items
 
 
@@ -62,7 +68,7 @@ def _risk_score(vuln: dict[str, Any]) -> float:
 
 def parse_snyk_sca(d: Any) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
-    for vuln, project_manager in _iter_vulnerabilities(d):
+    for vuln, project_manager, target_file in _iter_vulnerabilities(d):
         identifiers = vuln.get("identifiers") if isinstance(vuln.get("identifiers"), dict) else {}
         cves = identifiers.get("CVE") if isinstance(identifiers, dict) else []
         cwes = identifiers.get("CWE") if isinstance(identifiers, dict) else []
@@ -94,6 +100,8 @@ def parse_snyk_sca(d: Any) -> list[dict[str, Any]]:
                 "dep_chain": _dep_chain(vuln),
                 "epss": "",
                 "risk_score": _risk_score(vuln),
+                "file": target_file,
+                "line": 0,
             }
         )
     return findings

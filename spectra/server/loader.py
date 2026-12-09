@@ -43,9 +43,26 @@ def _normalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
         "dep_chain": "",
         "epss": "",
         "risk_score": 0.0,
+        "file": "",
+        "line": 0,
     }
     normalized = defaults | {k: v for k, v in finding.items() if k in defaults}
+    try:
+        normalized["line"] = max(0, int(normalized["line"] or 0))
+    except (TypeError, ValueError):
+        normalized["line"] = 0
+    normalized["file"] = str(normalized["file"] or "")
     return normalized
+
+
+def _source_path(root: Path) -> str:
+    """Where the scanned project lives. Recorded in meta.json by `spectra scan`; older reports
+    fall back to the default layout, where reports/ sits next to the project folders."""
+    meta = _load(root / "meta.json")
+    if isinstance(meta, dict) and meta.get("source_path"):
+        return str(meta["source_path"])
+    guess = root.resolve().parent.parent / root.name
+    return str(guess) if guess.is_dir() else ""
 
 
 def _stamp(project: str, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -77,6 +94,7 @@ def load_project(pdir: str) -> dict[str, Any]:
 
     return {
         "name": name,
+        "source_path": _source_path(root),
         "risk_score": int(risk_score),
         "components": components,
         "os_packages": sum(eco_counts.get(eco, 0) for eco in OS_ECOS),
