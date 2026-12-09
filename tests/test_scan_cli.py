@@ -51,6 +51,7 @@ def test_scan_updates_grype_db_once_then_scans_selected(base: Path, monkeypatch)
     events = []
     monkeypatch.setattr(cli, "print_tool_table", lambda **kw: None)
     monkeypatch.setattr(cli, "check_tools", lambda: {"grype": True, "semgrep": True})
+    monkeypatch.setattr(cli, "detect_supported_flags", lambda: frozenset({"--config", "--jobs"}))
     monkeypatch.setattr(cli, "update_grype_db", lambda log: events.append(("db", Path(log).name)) or (True, "updated"))
     monkeypatch.setattr(cli, "scan_project", lambda p, r, **kw: events.append(("scan", Path(p).name, kw["grype_db_fresh"], kw["semgrep_settings"].jobs)))
     result = run(["--no-auth", "-p", "api,legacy", "--semgrep-jobs", "2"], base)
@@ -95,3 +96,15 @@ def test_update_grype_db_reports_result(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(scanner.subprocess, "run", fake_run)
     ok, msg = scanner.update_grype_db(str(tmp_path / "grype-db.log"))
     assert ok and msg == "Vulnerability database updated to latest version!"
+
+
+def test_last_error_picks_semgrep_error_line(tmp_path: Path):
+    log = tmp_path / "scan.log"
+    log.write_text("$ gitleaks dir .\nold error from gitleaks\n", encoding="utf-8")
+    offset = log.stat().st_size
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(
+            "$ semgrep scan --exclude-minified-files\nUsage: semgrep scan [OPTIONS]\n\n"
+            "Error: No such option '--exclude-minified-files'.\n"
+        )
+    assert scanner._last_error(str(log), offset) == "Error: No such option '--exclude-minified-files'."

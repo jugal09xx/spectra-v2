@@ -123,6 +123,27 @@ def update_grype_db(log_path: str, timeout: int = 900) -> tuple[bool, str]:
     return proc.returncode == 0, last
 
 
+def _log_size(log_path: str) -> int:
+    try:
+        return os.path.getsize(log_path)
+    except OSError:
+        return 0
+
+
+def _last_error(log_path: str, offset: int) -> str:
+    """Most informative line a tool wrote to the log since ``offset``."""
+    try:
+        with open(log_path, "rb") as fh:
+            fh.seek(offset)
+            text = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("$ ")]
+    errors = [line for line in lines if "error" in line.lower()]
+    picked = (errors or lines or [""])[-1]
+    return picked[:300]
+
+
 def _load_json(path: Path) -> Any:
     try:
         with open(path, "r", encoding="utf-8") as fh:
@@ -233,6 +254,7 @@ def scan_project(
             # Drop last run's output so a killed/failed run can't masquerade as fresh results.
             for stale in (semgrep_json, out_dir / "semgrep.sarif"):
                 stale.unlink(missing_ok=True)
+            log_offset = _log_size(log_path)
             code = _run(
                 build_command(settings, semgrep_config, root, out_dir),
                 str(root),
@@ -250,7 +272,8 @@ def scan_project(
             elif isinstance(semgrep_data, dict) and isinstance(semgrep_data.get("results"), list):
                 print(f"{root.name}: semgrep reported {len(semgrep_data['results'])} finding(s)", file=sys.stderr)
             elif not semgrep_json.exists():
-                print(f"{root.name}: warning: semgrep.json was not created", file=sys.stderr)
+                reason = _last_error(log_path, log_offset) or "see scan.log"
+                print(f"{root.name}: warning: semgrep failed (exit {code}): {reason}", file=sys.stderr)
 
             if snyk_auth:
                 _run(["snyk", "code", "test", f"--sarif-file-output={out_dir / 'snyk-code.sarif'}"], str(root), log_path, verbose=verbose)
