@@ -12,7 +12,13 @@ from typing import Any
 
 from spectra import __version__
 from spectra.cli.docker import build_image, remove_image
-from spectra.cli.semgrep import SemgrepSettings, build_command, resolve_settings
+from spectra.cli.semgrep import (
+    TUNABLE_FLAGS,
+    SemgrepSettings,
+    build_command,
+    rejected_flag,
+    resolve_settings,
+)
 from spectra.server.loader import load_project
 
 TIMEOUT_EXIT = 124
@@ -130,14 +136,18 @@ def _log_size(log_path: str) -> int:
         return 0
 
 
-def _last_error(log_path: str, offset: int) -> str:
-    """Most informative line a tool wrote to the log since ``offset``."""
+def _log_since(log_path: str, offset: int) -> str:
     try:
         with open(log_path, "rb") as fh:
             fh.seek(offset)
-            text = fh.read().decode("utf-8", errors="replace")
+            return fh.read().decode("utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def _last_error(log_path: str, offset: int) -> str:
+    """Most informative line a tool wrote to the log since ``offset``."""
+    text = _log_since(log_path, offset)
     lines = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("$ ")]
     errors = [line for line in lines if "error" in line.lower()]
     picked = (errors or lines or [""])[-1]
@@ -254,14 +264,21 @@ def scan_project(
             # Drop last run's output so a killed/failed run can't masquerade as fresh results.
             for stale in (semgrep_json, out_dir / "semgrep.sarif"):
                 stale.unlink(missing_ok=True)
-            log_offset = _log_size(log_path)
-            code = _run(
-                build_command(settings, semgrep_config, root, out_dir),
-                str(root),
-                log_path,
-                verbose=verbose,
-                timeout=settings.run_timeout or None,
-            )
+            # Retry without any resource flag this Semgrep version rejects (at most once per flag).
+            for _attempt in range(len(TUNABLE_FLAGS) + 1):
+                log_offset = _log_size(log_path)
+                code = _run(
+                    build_command(settings, semgrep_config, root, out_dir),
+                    str(root),
+                    log_path,
+                    verbose=verbose,
+                    timeout=settings.run_timeout or None,
+                )
+                flag = None if semgrep_json.exists() else rejected_flag(_log_since(log_path, log_offset))
+                if not flag or flag in settings.disabled_flags:
+                    break
+                settings.disabled_flags.add(flag)
+                print(f"{root.name}: this semgrep doesn't support {flag}; retrying without it", file=sys.stderr)
             semgrep_data = _load_json(semgrep_json)
             if code == TIMEOUT_EXIT:
                 print(

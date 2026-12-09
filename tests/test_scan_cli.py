@@ -51,7 +51,6 @@ def test_scan_updates_grype_db_once_then_scans_selected(base: Path, monkeypatch)
     events = []
     monkeypatch.setattr(cli, "print_tool_table", lambda **kw: None)
     monkeypatch.setattr(cli, "check_tools", lambda: {"grype": True, "semgrep": True})
-    monkeypatch.setattr(cli, "detect_supported_flags", lambda: frozenset({"--config", "--jobs"}))
     monkeypatch.setattr(cli, "update_grype_db", lambda log: events.append(("db", Path(log).name)) or (True, "updated"))
     monkeypatch.setattr(cli, "scan_project", lambda p, r, **kw: events.append(("scan", Path(p).name, kw["grype_db_fresh"], kw["semgrep_settings"].jobs)))
     result = run(["--no-auth", "-p", "api,legacy", "--semgrep-jobs", "2"], base)

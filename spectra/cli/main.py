@@ -23,7 +23,7 @@ from spectra.cli.discovery import (
 )
 from spectra.cli.doctor import check_tools, print_install_help, print_tool_table
 from spectra.cli.scanner import scan_project, update_grype_db
-from spectra.cli.semgrep import detect_supported_flags, resolve_settings, unsupported_tunables
+from spectra.cli.semgrep import resolve_settings
 from spectra.server.app import create_app
 from spectra.server.loader import load_all
 from spectra.utils import SEV_ORDER, severity_at_or_above
@@ -230,13 +230,7 @@ def scan(
         click.echo("Skipping Grype DB update.", err=json_output)
 
     if not deps_only and tools.get("semgrep"):
-        semgrep_settings.supported_flags = detect_supported_flags()
         click.echo(semgrep_settings.describe(), err=json_output)
-        if semgrep_settings.supported_flags is None:
-            click.echo("  (couldn't read `semgrep scan --help`; skipping version-dependent flags)", err=json_output)
-        skipped = unsupported_tunables(semgrep_settings)
-        if skipped:
-            click.echo(f"  not supported by this semgrep, skipped: {', '.join(skipped)}", err=json_output)
 
     click.echo(f"Scanning {len(projects)} project(s): {', '.join(Path(p).name for p in projects)}", err=json_output)
     run_ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")

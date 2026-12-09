@@ -3,7 +3,7 @@
 Semgrep runs several worker processes in parallel and, by default, places no memory cap on
 them (``--max-memory 0``). On a small VM that pushes the guest into swap and freezes it. The
 settings here bound parallelism and per-worker memory, lower CPU priority, and skip code that
-is expensive to scan but rarely worth it (vendored, built, minified).
+is expensive to scan but rarely worth it (vendored, built, minified bundles).
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -54,53 +53,32 @@ MIN_JOB_MEMORY_MB = 768
 MAX_JOB_MEMORY_MB = 8192
 FALLBACK_JOB_MEMORY_MB = 2048
 
-# Flags whose availability varies by Semgrep version. Long-standing ones are passed unless the
-# installed Semgrep's --help shows they're missing; newer ones only when --help confirms them.
-# (An unknown option makes Semgrep exit before scanning anything.)
-NEWER_FLAGS = frozenset({"--exclude-minified-files"})
+# Resource flags SPECTRA adds on top of the base command. Semgrep exits without scanning on an
+# unknown option, so if a version rejects one of these the scanner drops it and retries.
+# (Don't trust `semgrep scan --help` for this: on 1.188 it is printed by the OCaml front end and
+# lists options, e.g. --exclude-minified-files, that the Python `scan` parser rejects.)
+TUNABLE_FLAGS = ("--jobs", "--max-memory", "--timeout", "--timeout-threshold", "--max-target-bytes")
+# Both front ends' wording: Python "No such option '--x'", OCaml "unknown option '--x'".
+_UNKNOWN_OPTION = re.compile(r"(?:No such|unknown) option:? '?(--[A-Za-z0-9-]+)", re.IGNORECASE)
 
 
 @dataclass(slots=True)
 class SemgrepSettings:
     jobs: int
     max_memory_mb: int
-    timeout: float = 5.0
+    timeout: int = 5  # semgrep 1.188's `scan` accepts integers only ("'5.0' is not a valid integer")
     timeout_threshold: int = 3
     max_target_bytes: int = 1_000_000
     run_timeout: int = 3600
     nice: int = 10
     exclude: list[str] = field(default_factory=list)
-    # Options the installed `semgrep scan --help` lists; None if that couldn't be determined.
-    supported_flags: frozenset[str] | None = None
-
-    def supports(self, flag: str) -> bool:
-        if self.supported_flags is None:
-            return flag not in NEWER_FLAGS
-        return flag in self.supported_flags
+    # Tunable flags the installed Semgrep rejected during this run.
+    disabled_flags: set[str] = field(default_factory=set)
 
     def describe(self) -> str:
         mem = f"{self.max_memory_mb} MiB/job" if self.max_memory_mb else "no memory cap"
         limit = f"{self.run_timeout}s run limit" if self.run_timeout else "no run limit"
         return f"semgrep: {self.jobs} job(s), {mem}, {limit}"
-
-
-def detect_supported_flags(timeout: int = 60) -> frozenset[str] | None:
-    """Options accepted by the installed ``semgrep scan``, parsed from its --help output."""
-    try:
-        proc = subprocess.run(
-            ["semgrep", "scan", "--help"],
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    flags = frozenset(re.findall(r"--[a-z0-9][a-z0-9-]*", f"{proc.stdout}\n{proc.stderr}"))
-    # A real help page lists dozens of options; anything less means we didn't get one.
-    return flags if "--config" in flags and len(flags) > 10 else None
 
 
 def available_memory_mb() -> int | None:
@@ -164,7 +142,7 @@ def resolve_settings(cfg: dict[str, Any] | None, jobs: int | None = None, max_me
     return SemgrepSettings(
         jobs=resolved_jobs,
         max_memory_mb=resolved_mem,
-        timeout=float(cfg.get("timeout", 5.0)),
+        timeout=max(0, round(float(cfg.get("timeout", 5)))),
         timeout_threshold=_as_int(cfg.get("timeout_threshold", 3), "timeout_threshold"),
         max_target_bytes=_as_int(cfg.get("max_target_bytes", 1_000_000), "max_target_bytes"),
         run_timeout=_as_int(cfg.get("run_timeout", 3600), "run_timeout"),
@@ -173,10 +151,10 @@ def resolve_settings(cfg: dict[str, Any] | None, jobs: int | None = None, max_me
     )
 
 
-def unsupported_tunables(settings: SemgrepSettings) -> list[str]:
-    """Resource flags SPECTRA would like to pass but the installed Semgrep lacks."""
-    wanted = ["--jobs", "--max-memory", "--timeout", "--timeout-threshold", "--max-target-bytes", *sorted(NEWER_FLAGS)]
-    return [flag for flag in wanted if not settings.supports(flag)]
+def rejected_flag(output: str) -> str | None:
+    """The tunable flag Semgrep refused as an unknown option, if that's why it failed."""
+    match = _UNKNOWN_OPTION.search(output)
+    return match.group(1) if match and match.group(1) in TUNABLE_FLAGS else None
 
 
 def build_command(settings: SemgrepSettings, ruleset: str, root: Path, out_dir: Path) -> list[str]:
@@ -188,17 +166,16 @@ def build_command(settings: SemgrepSettings, ruleset: str, root: Path, out_dir: 
         "--metrics=off",
         "--disable-version-check",
     ]
-    tunables: list[tuple[str, str | None]] = [
-        ("--jobs", str(settings.jobs)),
-        ("--max-memory", str(settings.max_memory_mb)),
-        ("--timeout", str(settings.timeout)),
-        ("--timeout-threshold", str(settings.timeout_threshold)),
-        ("--max-target-bytes", str(settings.max_target_bytes)),
-        ("--exclude-minified-files", None),
-    ]
-    for flag, value in tunables:
-        if settings.supports(flag):
-            cmd += [flag] if value is None else [flag, value]
+    tunables = {
+        "--jobs": settings.jobs,
+        "--max-memory": settings.max_memory_mb,
+        "--timeout": settings.timeout,
+        "--timeout-threshold": settings.timeout_threshold,
+        "--max-target-bytes": settings.max_target_bytes,
+    }
+    for flag, value in tunables.items():
+        if flag not in settings.disabled_flags:
+            cmd += [flag, str(value)]
     excludes = list(SEMGREP_EXCLUDES)
     # With --single, reports/ lives inside the project; don't scan our own SBOM/JSON output.
     try:

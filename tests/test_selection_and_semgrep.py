@@ -74,7 +74,7 @@ def test_build_command_limits_and_reports_exclusion(tmp_path):
     joined = " ".join(cmd)
     assert cmd[:2] == ["semgrep", "scan"]
     assert "--jobs 2" in joined and "--max-memory 1500" in joined
-    assert "--exclude-minified-files" not in cmd  # support unknown -> leave newer flags out
+    assert "--exclude-minified-files" not in cmd  # rejected by semgrep 1.188 despite its --help
     assert "--exclude=node_modules" in cmd and "--exclude=tests" in cmd
     assert "--exclude=/reports" in cmd
     assert cmd[-1] == "."
@@ -85,37 +85,29 @@ def test_build_command_no_reports_exclusion_when_outside(tmp_path):
     assert not any(arg.startswith("--exclude=/") for arg in cmd)
 
 
-HELP_1_188 = "Usage: semgrep scan [OPTIONS]\n" + "\n".join(
-    f"  {flag} VALUE"
-    for flag in ["--config", "--metrics", "--jobs", "--max-memory", "--timeout", "--timeout-threshold",
-                 "--max-target-bytes", "--exclude", "--exclude-binary-files", "--exclude-rule", "--json-output", "--sarif-output"]
+SEMGREP_1_188_ERROR = (
+    "Usage: semgrep scan [OPTIONS] [SCANNING_ROOTS]...\n\n"
+    "Error: No such option '--max-memory'. (Did you mean one of: '--max-target-bytes'?)\n"
 )
 
 
-def test_detect_supported_flags_parses_help(monkeypatch):
-    import subprocess
-
-    monkeypatch.setattr(sg.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, HELP_1_188, ""))
-    flags = sg.detect_supported_flags()
-    assert "--max-memory" in flags and "--exclude-minified-files" not in flags
-
-    monkeypatch.setattr(sg.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 2, "", "boom"))
-    assert sg.detect_supported_flags() is None
-
-    def missing(cmd, **kw):
-        raise FileNotFoundError(cmd[0])
-
-    monkeypatch.setattr(sg.subprocess, "run", missing)
-    assert sg.detect_supported_flags() is None
+def test_rejected_flag_only_reports_tunables():
+    assert sg.rejected_flag(SEMGREP_1_188_ERROR) == "--max-memory"
+    assert sg.rejected_flag("semgrep scan: unknown option '--timeout-threshold'. Did you mean") == "--timeout-threshold"
+    assert sg.rejected_flag("Error: No such option '--config'.") is None  # not ours to drop
+    assert sg.rejected_flag("some other failure") is None
 
 
-def test_build_command_respects_detected_flags(tmp_path):
-    root, out = tmp_path / "p", tmp_path / "reports" / "p"
-    old = sg.SemgrepSettings(jobs=2, max_memory_mb=1000, nice=0, supported_flags=frozenset({"--config", "--jobs", "--timeout"}))
-    cmd = sg.build_command(old, "p/default", root, out)
-    assert "--jobs" in cmd and "--timeout" in cmd
-    assert "--max-memory" not in cmd and "--exclude-minified-files" not in cmd
-    assert sg.unsupported_tunables(old) == ["--max-memory", "--timeout-threshold", "--max-target-bytes", "--exclude-minified-files"]
+def test_build_command_skips_disabled_flags(tmp_path):
+    settings = sg.SemgrepSettings(jobs=2, max_memory_mb=1000, nice=0, disabled_flags={"--max-memory"})
+    cmd = sg.build_command(settings, "p/default", tmp_path / "p", tmp_path / "reports" / "p")
+    assert "--jobs" in cmd and "--timeout-threshold" in cmd
+    assert "--max-memory" not in cmd
 
-    new = sg.SemgrepSettings(jobs=2, max_memory_mb=1000, nice=0, supported_flags=frozenset({"--jobs", "--max-memory", "--exclude-minified-files"}))
-    assert "--exclude-minified-files" in sg.build_command(new, "p/default", root, out)
+
+def test_timeout_is_passed_as_integer():
+    # semgrep 1.188: "Invalid value for '--timeout': '5.0' is not a valid integer."
+    settings = sg.resolve_settings({"timeout": 7.6})
+    assert settings.timeout == 8
+    cmd = sg.build_command(sg.resolve_settings(None), "p/default", Path("p"), Path("reports/p"))
+    assert cmd[cmd.index("--timeout") + 1] == "5"
